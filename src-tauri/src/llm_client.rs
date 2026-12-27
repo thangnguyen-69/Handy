@@ -234,6 +234,16 @@ impl ProviderClient {
     }
 }
 
+/// What every client of the app is built from. A short idle timeout and TCP
+/// keepalive keep the pool from handing out connections that died during sleep
+/// or a network change.
+pub(crate) fn client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .pool_idle_timeout(Duration::from_secs(30))
+        .tcp_keepalive(Duration::from_secs(15))
+        .connect_timeout(Duration::from_secs(10))
+}
+
 /// Whether the URL points at this machine. reqwest has no built-in proxy
 /// bypass for loopback, so a system proxy would otherwise capture requests to
 /// a local server.
@@ -255,9 +265,7 @@ fn is_loopback(url: &str) -> bool {
 }
 
 /// Process-wide clients, one that follows the system proxy and one that
-/// connects directly for loopback providers. A short idle timeout and TCP
-/// keepalive keep the pool from handing out connections that died during sleep
-/// or a network change.
+/// connects directly for loopback providers.
 fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
     static PROXIED: OnceLock<reqwest::Client> = OnceLock::new();
     static DIRECT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -266,15 +274,11 @@ fn shared_client(base_url: &str) -> Result<&'static reqwest::Client, String> {
     if let Some(client) = cell.get() {
         return Ok(client);
     }
-    let mut builder = reqwest::Client::builder()
-        .pool_idle_timeout(Duration::from_secs(30))
-        .tcp_keepalive(Duration::from_secs(15))
-        .connect_timeout(Duration::from_secs(10));
+    let mut builder = client_builder();
     if direct {
         builder = builder.no_proxy();
     }
-    let client = builder
-        .build()
+    let client = builder        .build()
         .map_err(|e| report_reqwest_error("Failed to build HTTP client", &e))?;
     Ok(cell.get_or_init(|| client))
 }
@@ -360,7 +364,7 @@ fn sanitized_url(url: &reqwest::Url) -> String {
     url.to_string()
 }
 
-fn sanitized_url_for_log(url: &str) -> String {
+pub(crate) fn sanitized_url_for_log(url: &str) -> String {
     reqwest::Url::parse(url)
         .map(|url| sanitized_url(&url))
         // Do not echo an invalid URL: the parse failure might have been caused
